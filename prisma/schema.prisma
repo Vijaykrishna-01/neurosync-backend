@@ -1,0 +1,117 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPERADMIN
+  ADMIN
+  TEACHER
+  STUDENT
+  REVIEWER
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum DocumentRole {
+  OWNER
+  EDITOR
+  COMMENTER
+  VIEWER
+}
+
+model User {
+  id Int @id @default(autoincrement())
+
+  name String
+
+  email String @unique
+
+  password String
+
+  role Role @default(STUDENT)
+
+  status UserStatus @default(PENDING)
+
+  tokenVersion Int @default(0)
+
+  createdById Int?
+
+  createdBy User? @relation("UserCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  createdUsers User[] @relation("UserCreator")
+
+  documents Document[]
+
+  collaborations Collaboration[]
+
+  refreshSessions RefreshSession[]
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([createdById])
+}
+
+model Document {
+  id Int @id @default(autoincrement())
+
+  title String
+
+  content String?
+
+  ownerId Int
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  collaborations Collaboration[]
+
+  @@index([ownerId])
+}
+
+model Collaboration {
+  id Int @id @default(autoincrement())
+
+  documentId Int
+
+  userId Int
+
+  role DocumentRole
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+  @@index([userId])
+}
+
+model RefreshSession {
+  id String @id
+
+  userId Int
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String
+
+  expiresAt DateTime
+
+  revokedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([expiresAt])
+}
