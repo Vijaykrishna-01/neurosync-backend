@@ -61,99 +61,57 @@ const buildAuthPayload = async (user: {
 };
 
 export const registerUser = async (data: RegisterInput) => {
-
-
-    const existing =
-        await prisma.user.findUnique({
-        await prismaClient.user.findUnique({
-            where: {
-                email: normalizeEmail(data.email)
-            }
-        });
-
+    const existing = await prismaClient.user.findUnique({
+        where: {
+            email: normalizeEmail(data.email)
+        }
+    });
 
     if (existing) {
-
         throw new Error("Email already exists");
-
     }
 
+    const password = await bcrypt.hash(data.password, 10);
 
-
-    const password =
-        await bcrypt.hash(data.password, 10);
-
-
-
-    const user =
-        await prismaClient.user.create({
-
-            data: {
-
-                name: data.name,
-
-                email: normalizeEmail(data.email),
-
-                password,
-
-                role: "STUDENT",
-
-                status: "PENDING"
-
-            },
-            select: safeUserSelect
-        });
-
-
+    const user = await prismaClient.user.create({
+        data: {
+            name: data.name,
+            email: normalizeEmail(data.email),
+            password,
+            role: "STUDENT",
+            status: "PENDING"
+        },
+        select: safeUserSelect
+    });
 
     return user;
-
-
 };
-
-
-
-
 
 export const loginUser = async (
     email: LoginInput["email"],
     password: LoginInput["password"]
 ) => {
-
-
-    const user =
-        await prismaClient.user.findUnique({
-
-            where: {
-                email: normalizeEmail(email)
-            }
-
-        });
-
+    const user = await prismaClient.user.findUnique({
+        where: {
+            email: normalizeEmail(email)
+        }
+    });
 
     if (!user)
         throw new Error("Invalid credentials");
 
-
-
-    const match =
-        await bcrypt.compare(
-            password,
-            user.password
-        );
-
+    const match = await bcrypt.compare(
+        password,
+        user.password
+    );
 
     if (!match)
         throw new Error("Invalid credentials");
-
-
 
     if (user.status !== "ACTIVE")
         throw new Error(
             "Account not approved"
         );
-
-
 
     const tokens = await buildAuthPayload({
         id: user.id,
@@ -161,10 +119,7 @@ export const loginUser = async (
         tokenVersion: user.tokenVersion,
     });
 
-
-
     return {
-
         user: {
             id: user.id,
             name: user.name,
@@ -172,13 +127,9 @@ export const loginUser = async (
             role: user.role,
             status: user.status,
         },
-
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken
-
     };
-
-
 };
 
 export const refreshUserToken = async (refreshToken: string) => {

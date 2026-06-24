@@ -17,7 +17,7 @@ router.use(authMiddleware);
 
 router.post("/", allowRoles(...managerRoles), createUserController);
 router.get("/", allowRoles(...managerRoles), getUsersController);
-router.patch("/:id/approve", allowRoles(...managerRoles), approveUserController);
+router.patch("/:id/approve", approveUserController);
 router.get("/:id", getUserController);
 router.put("/:id", updateUserController);
 router.delete("/:id", allowRoles(...managerRoles), deleteUserController);
