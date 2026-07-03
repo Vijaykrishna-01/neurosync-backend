@@ -1,11 +1,11 @@
 import type { NextFunction, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
-import { assertActiveUser, safeUserSelect } from "../utils/rbac.js";
+import { assertActiveUser, safeUserSelect, getPrimaryRole } from "../utils/rbac.js";
 import { verifyAccessToken } from "../utils/jwt.js";
 
 
 
-export const authMiddleware = async (
+export const authenticate = async (
     req: Request,
     res: Response,
     next: NextFunction
@@ -54,7 +54,12 @@ export const authMiddleware = async (
                     });
             }
 
-            req.user = user;
+            const userWithRole = {
+                ...user,
+                role: getPrimaryRole(user.userRoles),
+            };
+
+            req.user = userWithRole;
 
 
             next();
@@ -80,3 +85,6 @@ export const authMiddleware = async (
 
 
     };
+
+export const authMiddleware = authenticate;
+

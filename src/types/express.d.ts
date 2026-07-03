@@ -1,10 +1,12 @@
-import type { Role, UserStatus } from "@prisma/client";
+import type { UserStatus } from "@prisma/client";
+
+type RoleName = "SUPERADMIN" | "ADMIN" | "TEACHER" | "REVIEWER" | "STUDENT";
 
 declare global {
   namespace Express {
     interface UserContext {
       id: number;
-      role: Role;
+      role: RoleName;
       status: UserStatus;
       email: string;
       name: string;

@@ -12,6 +12,7 @@ import {
   getUsers,
   updateUser,
 } from "../services/user.service.js";
+import type { RoleName } from "../utils/rbac.js";
 
 
 // CREATE
@@ -126,19 +127,23 @@ export const deleteUserController = async (
 };
 
 export const approveUserController = async (
-  req: Request<{ id: string }>,
+  req: Request<{ id: string }, {}, { role?: RoleName }>,
   res: Response,
   next: NextFunction
 ) => {
   try {
     if (!req.user) {
-      res.status(401).json({ message: "Unauthorized" });
-      return;
+      return res.status(401).json({ message: "Unauthorized" });
     }
 
-    const user = await approveUser(req.user, req.params.id);
+    const user = await approveUser(
+      req.user,
+      req.params.id,
+      req.body.role
+    );
+
     res.json(user);
-  } catch (error) {
-    next(error);
+  } catch (err) {
+    next(err);
   }
 };

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authMiddleware } from "../middlewares/auth.middleware.js";
+import { authenticate } from "../middlewares/auth.middleware.js";
 import { allowRoles } from "../middlewares/role.middleware.js";
 import {
   approveUserController,
@@ -13,7 +13,7 @@ import { managerRoles } from "../utils/rbac.js";
 
 const router = Router();
 
-router.use(authMiddleware);
+router.use(authenticate);
 
 router.post("/", allowRoles(...managerRoles), createUserController);
 router.get("/", allowRoles(...managerRoles), getUsersController);

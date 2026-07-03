@@ -8,7 +8,8 @@ export const registerSchema = z.object({
 
     email: z.email().transform(normalizeEmail),
 
-    password: z.string().min(6)
+    password: z.string().min(6),
+    
 
 });
 

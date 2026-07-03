@@ -7,12 +7,187 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum Role {
-  SUPERADMIN
-  ADMIN
-  TEACHER
-  STUDENT
-  REVIEWER
+model User {
+  id       Int        @id @default(autoincrement())
+  name     String
+  email    String     @unique
+  password String
+  status   UserStatus @default(PENDING)
+
+  phone        String?
+  avatar       String?
+  tokenVersion Int       @default(0)
+  lastLoginAt  DateTime?
+
+  createdById  Int?
+  approvedById Int?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  createdBy    User?  @relation("UserCreator", fields: [createdById], references: [id])
+  createdUsers User[] @relation("UserCreator")
+
+  approvedBy    User?  @relation("UserApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedUsers User[] @relation("UserApprover")
+
+  userRoles UserRole[]
+
+  documents       Document[]
+  collaborations  Collaboration[]
+  refreshSessions RefreshSession[]
+  auditLogs       AuditLog[]
+
+  @@index([email])
+  @@index([status])
+  @@index([createdById])
+  @@index([approvedById])
+}
+
+model RefreshSession {
+  id        String    @id
+  userId    Int
+  tokenHash String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Document {
+  id        Int      @id @default(autoincrement())
+  title     String
+  content   String?
+  ownerId   Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner          User            @relation(fields: [ownerId], references: [id])
+  collaborations Collaboration[]
+
+  @@index([ownerId])
+}
+
+model Collaboration {
+  id         Int          @id @default(autoincrement())
+  documentId Int
+  userId     Int
+  role       DocumentRole
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+}
+
+model RbacRole {
+  id          Int     @id @default(autoincrement())
+  name        String  @unique
+  code        String  @unique
+  label       String
+  description String?
+  isActive    Boolean @default(true)
+  isSystem    Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+  roleMenus       RoleMenu[]
+}
+
+model UserRole {
+  userId     Int
+  roleId     Int
+  assignedAt DateTime @default(now())
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role RbacRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+}
+
+model Permission {
+  id          Int      @id @default(autoincrement())
+  name        String
+  code        String   @unique
+  module      String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  rolePermissions RolePermission[]
+}
+
+model RolePermission {
+  roleId       Int
+  permissionId Int
+
+  role       RbacRole   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model Menu {
+  id             Int        @id @default(autoincrement())
+  name           String
+  slug           String     @unique
+  path           String?
+  icon           String?
+  menuType       MenuType   @default(LINK)
+  target         MenuTarget @default(SELF)
+  sortOrder      Int        @default(0)
+  isActive       Boolean    @default(true)
+  isVisible      Boolean    @default(true)
+  permissionCode String?
+
+  parentId Int?
+  parent   Menu?  @relation("MenuHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children Menu[] @relation("MenuHierarchy")
+
+  roleMenus RoleMenu[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([parentId])
+  @@index([sortOrder])
+}
+
+model RoleMenu {
+  roleId Int
+  menuId Int
+
+  role RbacRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  menu Menu     @relation(fields: [menuId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, menuId])
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  action    String
+  entity    String
+  entityId  Int?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entity])
 }
 
 enum UserStatus {
@@ -28,90 +203,13 @@ enum DocumentRole {
   VIEWER
 }
 
-model User {
-  id Int @id @default(autoincrement())
-
-  name String
-
-  email String @unique
-
-  password String
-
-  role Role @default(STUDENT)
-
-  status UserStatus @default(PENDING)
-
-  tokenVersion Int @default(0)
-
-  createdById Int?
-
-  createdBy User? @relation("UserCreator", fields: [createdById], references: [id], onDelete: SetNull)
-
-  createdUsers User[] @relation("UserCreator")
-
-  documents Document[]
-
-  collaborations Collaboration[]
-
-  refreshSessions RefreshSession[]
-
-  createdAt DateTime @default(now())
-
-  updatedAt DateTime @updatedAt
-
-  @@index([createdById])
+enum MenuTarget {
+  SELF
+  BLANK
 }
 
-model Document {
-  id Int @id @default(autoincrement())
-
-  title String
-
-  content String?
-
-  ownerId Int
-
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-
-  collaborations Collaboration[]
-
-  @@index([ownerId])
-}
-
-model Collaboration {
-  id Int @id @default(autoincrement())
-
-  documentId Int
-
-  userId Int
-
-  role DocumentRole
-
-  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([documentId, userId])
-  @@index([userId])
-}
-
-model RefreshSession {
-  id String @id
-
-  userId Int
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  tokenHash String
-
-  expiresAt DateTime
-
-  revokedAt DateTime?
-
-  createdAt DateTime @default(now())
-
-  updatedAt DateTime @updatedAt
-
-  @@index([userId])
-  @@index([expiresAt])
+enum MenuType {
+  LINK
+  GROUP
+  HEADER
 }

@@ -2,228 +2,260 @@ import bcrypt from "bcrypt";
 import crypto from "node:crypto";
 import type { LoginInput, RegisterInput } from "../models/auth.model.js";
 import prisma from "../lib/prisma.js";
-import { generateAccessToken, generateRefreshToken, verifyRefreshToken } from "../utils/jwt.js";
-import { normalizeEmail, safeUserSelect } from "../utils/rbac.js";
+import {
+  generateAccessToken,
+  generateRefreshToken,
+  verifyRefreshToken,
+} from "../utils/jwt.js";
+import { normalizeEmail, safeUserSelect, getPrimaryRole } from "../utils/rbac.js";
+import type { RoleName } from "../utils/rbac.js";
 import { getRefreshSessionExpiry, hashToken } from "../utils/session.js";
 
-const prismaClient = prisma as typeof prisma & {
-    refreshSession: {
-        create: (args: unknown) => Promise<unknown>;
-        findUnique: (args: unknown) => Promise<any>;
-        update: (args: unknown) => Promise<unknown>;
-        updateMany: (args: unknown) => Promise<unknown>;
-    };
-    user: {
-        findUnique: (args: unknown) => Promise<any>;
-        create: (args: unknown) => Promise<any>;
-    };
-};
-
-const accessTokenUser = {
-    id: true,
-    name: true,
-    email: true,
-    password: true,
-    role: true,
-    status: true,
-    tokenVersion: true,
+// refreshUserToken only needs id/role/status/tokenVersion to re-issue
+// tokens — it never reads the password, so it's excluded here. Pulling the
+// password hash out of the DB on every refresh was unnecessary exposure of
+// sensitive data through the application layer.
+const refreshLookupSelect = {
+  id: true,
+  name: true,
+  email: true,
+  status: true,
+  tokenVersion: true,
+  userRoles: {
+    select: {
+      role: {
+        select: {
+          name: true,
+        },
+      },
+    },
+  },
 } as const;
 
 const buildAuthPayload = async (user: {
-    id: number;
-    role: string;
-    tokenVersion: number;
+  id: number;
+  role: string;
+  tokenVersion: number;
 }) => {
-    const sessionId = crypto.randomUUID();
-    const refreshToken = generateRefreshToken({
-        id: user.id,
-        sessionId,
-        tokenVersion: user.tokenVersion,
-    });
+  const sessionId = crypto.randomUUID();
+  const refreshToken = generateRefreshToken({
+    id: user.id,
+    sessionId,
+    tokenVersion: user.tokenVersion,
+  });
 
-    await prismaClient.refreshSession.create({
-        data: {
-            id: sessionId,
-            userId: user.id,
-            tokenHash: hashToken(refreshToken),
-            expiresAt: getRefreshSessionExpiry(),
-        },
-    });
+  await prisma.refreshSession.create({
+    data: {
+      id: sessionId,
+      userId: user.id,
+      tokenHash: hashToken(refreshToken),
+      expiresAt: getRefreshSessionExpiry(),
+    },
+  });
 
-    return {
-        accessToken: generateAccessToken({
-            id: user.id,
-            role: user.role,
-            tokenVersion: user.tokenVersion,
-        }),
-        refreshToken,
-    };
+  return {
+    accessToken: generateAccessToken({
+      id: user.id,
+      role: user.role,
+      tokenVersion: user.tokenVersion,
+    }),
+    refreshToken,
+  };
 };
 
 export const registerUser = async (data: RegisterInput) => {
-    const existing = await prismaClient.user.findUnique({
-        where: {
-            email: normalizeEmail(data.email)
-        }
-    });
+  const existing = await prisma.user.findUnique({
+    where: {
+      email: normalizeEmail(data.email),
+    },
+  });
 
-    if (existing) {
-        throw new Error("Email already exists");
-    }
+  if (existing) {
+    throw new Error("Email already exists");
+  }
 
-    const password = await bcrypt.hash(data.password, 10);
+  const studentRole = await prisma.rbacRole.findUnique({
+    where: { code: "STUDENT" },
+  });
+  if (!studentRole) {
+    throw new Error("Default student role is missing");
+  }
 
-    const user = await prismaClient.user.create({
-        data: {
-            name: data.name,
-            email: normalizeEmail(data.email),
-            password,
-            role: "STUDENT",
-            status: "PENDING"
-        },
-        select: safeUserSelect
-    });
+  const password = await bcrypt.hash(data.password, 10);
 
-    return user;
+  const user = await prisma.user.create({
+    data: {
+      name: data.name,
+      email: normalizeEmail(data.email),
+      password,
+      status: "PENDING",
+      userRoles: {
+        create: [{ roleId: studentRole.id }],
+      },
+    },
+    select: safeUserSelect,
+  });
+
+  return {
+    ...user,
+    role: getPrimaryRole(user.userRoles),
+  };
 };
 
 export const loginUser = async (
-    email: LoginInput["email"],
-    password: LoginInput["password"]
+  email: LoginInput["email"],
+  password: LoginInput["password"],
 ) => {
-    const user = await prismaClient.user.findUnique({
-        where: {
-            email: normalizeEmail(email)
-        }
-    });
-
-    if (!user)
-        throw new Error("Invalid credentials");
-
-    const match = await bcrypt.compare(
-        password,
-        user.password
-    );
-
-    if (!match)
-        throw new Error("Invalid credentials");
-
-    if (user.status !== "ACTIVE")
-        throw new Error(
-            "Account not approved"
-        );
-
-    const tokens = await buildAuthPayload({
-        id: user.id,
-        role: user.role,
-        tokenVersion: user.tokenVersion,
-    });
-
-    return {
-        user: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role,
-            status: user.status,
+  const user = await prisma.user.findUnique({
+    where: {
+      email: normalizeEmail(email),
+    },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      password: true,
+      status: true,
+      tokenVersion: true,
+      userRoles: {
+        select: {
+          role: {
+            select: {
+              name: true,
+            },
+          },
         },
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken
-    };
+      },
+    },
+  });
+
+  if (!user) throw new Error("Invalid credentials");
+
+  const match = await bcrypt.compare(password, user.password);
+
+  if (!match) throw new Error("Invalid credentials");
+
+  if (user.status !== "ACTIVE") throw new Error("Account not approved");
+
+  const role = getPrimaryRole(user.userRoles);
+
+  const tokens = await buildAuthPayload({
+    id: user.id,
+    role,
+    tokenVersion: user.tokenVersion,
+  });
+
+  return {
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role,
+      status: user.status,
+    },
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+  };
 };
 
 export const refreshUserToken = async (refreshToken: string) => {
-    const decoded = verifyRefreshToken(refreshToken);
+  const decoded = verifyRefreshToken(refreshToken);
 
-    const session = await prismaClient.refreshSession.findUnique({
-        where: {
-            id: decoded.sessionId,
-        },
+  const session = await prisma.refreshSession.findUnique({
+    where: {
+      id: decoded.sessionId,
+    },
+  });
+
+  if (
+    !session ||
+    session.userId !== decoded.id ||
+    session.revokedAt !== null ||
+    session.expiresAt <= new Date() ||
+    session.tokenHash !== hashToken(refreshToken)
+  ) {
+    const error = new Error("Invalid refresh token");
+    Object.assign(error, { status: 401 });
+    throw error;
+  }
+
+  const user = await prisma.user.findUnique({
+    where: {
+      id: decoded.id,
+    },
+    select: refreshLookupSelect,
+  });
+
+  if (
+    !user ||
+    user.status !== "ACTIVE" ||
+    user.tokenVersion !== decoded.tokenVersion
+  ) {
+    await prisma.refreshSession.update({
+      where: {
+        id: session.id,
+      },
+      data: {
+        revokedAt: new Date(),
+      },
     });
 
-    if (
-        !session ||
-        session.userId !== decoded.id ||
-        session.revokedAt !== null ||
-        session.expiresAt <= new Date() ||
-        session.tokenHash !== hashToken(refreshToken)
-    ) {
-        const error = new Error("Invalid refresh token");
-        Object.assign(error, { status: 401 });
-        throw error;
-    }
+    const error = new Error("Invalid refresh token");
+    Object.assign(error, { status: 401 });
+    throw error;
+  }
 
-    const user = await prismaClient.user.findUnique({
-        where: {
-            id: decoded.id,
-        },
-        select: accessTokenUser,
-    });
+  // Rotate the refresh token: revoke the used one and issue a new session.
+  await prisma.refreshSession.update({
+    where: {
+      id: session.id,
+    },
+    data: {
+      revokedAt: new Date(),
+    },
+  });
 
-    if (!user || user.status !== "ACTIVE" || user.tokenVersion !== decoded.tokenVersion) {
-        await prismaClient.refreshSession.update({
-            where: {
-                id: session.id,
-            },
-            data: {
-                revokedAt: new Date(),
-            },
-        });
+  const role = getPrimaryRole(user.userRoles);
 
-        const error = new Error("Invalid refresh token");
-        Object.assign(error, { status: 401 });
-        throw error;
-    }
+  const tokens = await buildAuthPayload({
+    id: user.id,
+    role,
+    tokenVersion: user.tokenVersion,
+  });
 
-    await prismaClient.refreshSession.update({
-        where: {
-            id: session.id,
-        },
-        data: {
-            revokedAt: new Date(),
-        },
-    });
-
-    const tokens = await buildAuthPayload({
-        id: user.id,
-        role: user.role,
-        tokenVersion: user.tokenVersion,
-    });
-
-    return {
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        user: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role,
-            status: user.status,
-        },
-    };
+  return {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role,
+      status: user.status,
+    },
+  };
 };
 
 export const revokeRefreshSession = async (refreshToken?: string) => {
-    if (!refreshToken) {
-        return;
-    }
+  if (!refreshToken) {
+    return;
+  }
 
-    try {
-        const decoded = verifyRefreshToken(refreshToken);
+  try {
+    const decoded = verifyRefreshToken(refreshToken);
 
-        await prismaClient.refreshSession.updateMany({
-            where: {
-                id: decoded.sessionId,
-                userId: decoded.id,
-                tokenHash: hashToken(refreshToken),
-                revokedAt: null,
-            },
-            data: {
-                revokedAt: new Date(),
-            },
-        });
-    }
-    catch {
-        return;
-    }
+    await prisma.refreshSession.updateMany({
+      where: {
+        id: decoded.sessionId,
+        userId: decoded.id,
+        tokenHash: hashToken(refreshToken),
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: new Date(),
+      },
+    });
+  } catch {
+    return;
+  }
 };

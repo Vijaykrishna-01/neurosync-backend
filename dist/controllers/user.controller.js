@@ -71,14 +71,13 @@ export const deleteUserController = async (req, res, next) => {
 export const approveUserController = async (req, res, next) => {
     try {
         if (!req.user) {
-            res.status(401).json({ message: "Unauthorized" });
-            return;
+            return res.status(401).json({ message: "Unauthorized" });
         }
-        const user = await approveUser(req.user, req.params.id);
+        const user = await approveUser(req.user, req.params.id, req.body.role);
         res.json(user);
     }
-    catch (error) {
-        next(error);
+    catch (err) {
+        next(err);
     }
 };
 //# sourceMappingURL=user.controller.js.map

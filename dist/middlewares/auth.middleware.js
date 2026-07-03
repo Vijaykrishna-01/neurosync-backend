@@ -1,7 +1,7 @@
 import prisma from "../lib/prisma.js";
-import { assertActiveUser, safeUserSelect } from "../utils/rbac.js";
+import { assertActiveUser, safeUserSelect, getPrimaryRole } from "../utils/rbac.js";
 import { verifyAccessToken } from "../utils/jwt.js";
-export const authMiddleware = async (req, res, next) => {
+export const authenticate = async (req, res, next) => {
     const token = req.headers.authorization
         ?.split(" ")[1];
     if (!token)
@@ -30,7 +30,11 @@ export const authMiddleware = async (req, res, next) => {
                 message: "Token has been revoked"
             });
         }
-        req.user = user;
+        const userWithRole = {
+            ...user,
+            role: getPrimaryRole(user.userRoles),
+        };
+        req.user = userWithRole;
         next();
     }
     catch (error) {
@@ -45,4 +49,5 @@ export const authMiddleware = async (req, res, next) => {
         });
     }
 };
+export const authMiddleware = authenticate;
 //# sourceMappingURL=auth.middleware.js.map

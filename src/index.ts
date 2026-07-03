@@ -6,6 +6,8 @@ import { PrismaClient } from "@prisma/client";
 
 import userRoutes from "./routes/user.routes.js";
 import authRoutes from "./routes/auth.routes.js";
+import menuRoutes from "./routes/menu.routes.js";
+import roleRoutes from "./routes/role.routes.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 
 dotenv.config();
@@ -76,6 +78,8 @@ app.get("/health", async (_, res) => {
 
 app.use("/api/users", userRoutes);
 app.use("/api/auth", authRoutes);
+app.use("/api/menus", menuRoutes);
+app.use("/api/roles", roleRoutes);
 
 // ERROR HANDLER
 app.use(errorHandler);

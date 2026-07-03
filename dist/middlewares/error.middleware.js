@@ -1,5 +1,13 @@
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
+export class AppError extends Error {
+    status;
+    constructor(message, status = 500) {
+        super(message);
+        this.name = "AppError";
+        this.status = status;
+    }
+}
 export const errorHandler = (err, _req, res, _next) => {
     console.error(err);
     if (err instanceof ZodError) {
@@ -28,7 +36,7 @@ export const errorHandler = (err, _req, res, _next) => {
     }
     if (err instanceof Error && "status" in err) {
         res.status(err.status ?? 500).json({
-            message: err.message,
+            message: err instanceof Error ? err.message : "",
         });
         return;
     }

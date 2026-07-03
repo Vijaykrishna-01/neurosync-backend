@@ -1,113 +1,110 @@
 import bcrypt from "bcrypt";
-import type { Role } from "@prisma/client";
+import type { RoleName } from "../utils/rbac.js";
 import prisma from "../lib/prisma.js";
 import type { UpdateUserInput, UserInput } from "../models/user.model.js";
 import {
-    assertCanManageRole,
-    managerRoles,
-    normalizeEmail,
-    safeUserSelect,
+  assertCanManageRole,
+  managerRoles,
+  normalizeEmail,
+  safeUserSelect,
+  getPrimaryRole,
 } from "../utils/rbac.js";
 
 const parseUserId = (id: string) => {
-    const parsedId = Number.parseInt(id, 10);
+  const parsedId = Number.parseInt(id, 10);
 
-    if (Number.isNaN(parsedId)) {
-        const error = new Error("Invalid user id");
-        Object.assign(error, { status: 400 });
-        throw error;
-    }
+  if (Number.isNaN(parsedId)) {
+    const error = new Error("Invalid user id");
+    Object.assign(error, { status: 400 });
+    throw error;
+  }
 
-    return parsedId;
+  return parsedId;
 };
 
-const assertManager = (role: Role) => {
-    if (!managerRoles.includes(role)) {
-        const error = new Error("Forbidden");
-        Object.assign(error, { status: 403 });
-        throw error;
-    }
+const assertManager = (role: RoleName) => {
+  if (!managerRoles.includes(role)) {
+    const error = new Error("Forbidden");
+    Object.assign(error, { status: 403 });
+    throw error;
+  }
 };
 
 const getTargetUser = async (id: string) => {
-    return await prisma.user.findUnique({
-        where: {
-            id: parseUserId(id),
+  return await prisma.user.findUnique({
+    where: {
+      id: parseUserId(id),
+    },
+    include: {
+      userRoles: {
+        select: {
+          role: {
+            select: { name: true },
+          },
         },
-    });
+      },
+    },
+  });
 };
 
 // CREATE USER
 
 export const createUser = async (
-    actor: Express.UserContext,
-    data: UserInput
+  actor: Express.UserContext,
+  data: UserInput,
 ) => {
-    assertManager(actor.role);
+  assertManager(actor.role);
 
-    const targetRole = data.role ?? "STUDENT";
-    assertCanManageRole(actor.role, targetRole);
+  const targetRole = data.role ?? "STUDENT";
+  assertCanManageRole(actor.role, targetRole);
 
-    const hashedPassword = await bcrypt.hash(data.password, 10);
-    const createData = {
-        name: data.name,
-        email: normalizeEmail(data.email),
-        password: hashedPassword,
-        role: targetRole,
-        status: "PENDING" as const,
-        createdById: actor.id,
-    };
+  const hashedPassword = await bcrypt.hash(data.password, 10);
+  const createData = {
+    name: data.name,
+    email: normalizeEmail(data.email),
+    password: hashedPassword,
+    role: targetRole,
+    status: "PENDING" as const,
+    createdById: actor.id,
+  };
 
-    return await prisma.user.create({
-        data: createData,
-        select: safeUserSelect,
-    });
+  return await prisma.user.create({
+    data: createData,
+    select: safeUserSelect,
+  });
 };
-
-
-
 
 // GET ALL USERS
 
 export const getUsers = async () => {
-    return await prisma.user.findMany({
-        select: safeUserSelect,
-    });
+  return await prisma.user.findMany({
+    select: safeUserSelect,
+  });
 };
-
-
-
 
 // GET SINGLE USER
 
-export const getUserById = async (
-    actor: Express.UserContext,
-    id: string
-) => {
-    if (actor.id !== parseUserId(id) && !managerRoles.includes(actor.role)) {
-        const error = new Error("Forbidden");
-        Object.assign(error, { status: 403 });
-        throw error;
-    }
+export const getUserById = async (actor: Express.UserContext, id: string) => {
+  if (actor.id !== parseUserId(id) && !managerRoles.includes(actor.role)) {
+    const error = new Error("Forbidden");
+    Object.assign(error, { status: 403 });
+    throw error;
+  }
 
-    return await prisma.user.findUnique({
-        where: {
-            id: parseUserId(id),
-        },
-        select: safeUserSelect,
-    });
+  return await prisma.user.findUnique({
+    where: {
+      id: parseUserId(id),
+    },
+    select: safeUserSelect,
+  });
 };
-
-
-
-
 
 // UPDATE USER
 
 export const updateUser = async (
   actor: Express.UserContext,
   id: string,
-  data: UpdateUserInput
+  data: UpdateUserInput,
 ) => {
   const targetUser = await getTargetUser(id);
 
@@ -121,7 +118,7 @@ export const updateUser = async (
 
   if (!isSelf) {
     assertManager(actor.role);
-    assertCanManageRole(actor.role, targetUser.role);
+    assertCanManageRole(actor.role, getPrimaryRole(targetUser.userRoles));
     if (data.role !== undefined) {
       assertCanManageRole(actor.role, data.role);
     }
@@ -146,7 +143,7 @@ export const updateUser = async (
   }
 
   const shouldRevokeTokens =
-    (data.role !== undefined && data.role !== targetUser.role) ||
+    (data.role !== undefined && data.role !== getPrimaryRole(targetUser.userRoles)) ||
     (data.status !== undefined && data.status !== targetUser.status);
 
   return await prisma.user.update({
@@ -161,79 +158,137 @@ export const updateUser = async (
   });
 };
 
-
-
-
 // DELETE USER
 
-export const deleteUser = async (
-    actor: Express.UserContext,
-    id: string
-) => {
-    assertManager(actor.role);
+export const deleteUser = async (actor: Express.UserContext, id: string) => {
+  assertManager(actor.role);
 
-    const targetUser = await getTargetUser(id);
+  const targetUser = await getTargetUser(id);
 
-    if (!targetUser) {
-        const error = new Error("User not found");
-        Object.assign(error, { status: 404 });
-        throw error;
-    }
+  if (!targetUser) {
+    const error = new Error("User not found");
+    Object.assign(error, { status: 404 });
+    throw error;
+  }
 
-    if (actor.id === targetUser.id) {
-        const error = new Error("You cannot delete your own account");
-        Object.assign(error, { status: 403 });
-        throw error;
-    }
+  if (actor.id === targetUser.id) {
+    const error = new Error("You cannot delete your own account");
+    Object.assign(error, { status: 403 });
+    throw error;
+  }
 
-    assertCanManageRole(actor.role, targetUser.role);
+  assertCanManageRole(actor.role, getPrimaryRole(targetUser.userRoles));
 
-    return await prisma.user.delete({
-        where: {
-            id: parseUserId(id),
-        },
-        select: safeUserSelect,
-    });
+  return await prisma.user.delete({
+    where: {
+      id: parseUserId(id),
+    },
+    select: safeUserSelect,
+  });
 };
 
+// export const approveUser = async (actor: Express.UserContext, id: string) => {
+//   assertManager(actor.role);
+
+//   const targetUser = await getTargetUser(id);
+
+//   if (!targetUser) {
+//     const error = new Error("User not found");
+//     Object.assign(error, { status: 404 });
+//     throw error;
+//   }
+
+//   assertCanManageRole(actor.role, targetUser.role);
+
+//   if (targetUser.status === "ACTIVE") {
+//     const error = new Error("User is already active");
+//     Object.assign(error, { status: 409 });
+//     throw error;
+//   }
+
+//   if (targetUser.status === "SUSPENDED") {
+//     const error = new Error("Suspended users cannot be approved directly");
+//     Object.assign(error, { status: 409 });
+//     throw error;
+//   }
+
+//   return await prisma.user.update({
+//     where: {
+//       id: targetUser.id,
+//     },
+//     data: {
+//       status: "ACTIVE",
+//       tokenVersion: {
+//         increment: 1,
+//       },
+//     },
+//     select: safeUserSelect,
+//   });
+// };
+
+
 export const approveUser = async (
-    actor: Express.UserContext,
-    id: string
+  actor: Express.UserContext,
+  id: string,
+  role?: RoleName
 ) => {
-    assertManager(actor.role);
+  assertManager(actor.role);
 
-    const targetUser = await getTargetUser(id);
+  const targetUser = await getTargetUser(id);
 
-    if (!targetUser) {
-        const error = new Error("User not found");
-        Object.assign(error, { status: 404 });
-        throw error;
+  if (!targetUser) {
+    const error = new Error("User not found");
+    Object.assign(error, { status: 404 });
+    throw error;
+  }
+
+  assertCanManageRole(actor.role, getPrimaryRole(targetUser.userRoles));
+
+  if (targetUser.status === "ACTIVE") {
+    const error = new Error("User is already active");
+    Object.assign(error, { status: 409 });
+    throw error;
+  }
+
+  if (targetUser.status === "SUSPENDED") {
+    const error = new Error("Suspended users cannot be approved directly");
+    Object.assign(error, { status: 409 });
+    throw error;
+  }
+
+  // If changing role, ensure actor can assign it
+  if (role) {
+    assertCanManageRole(actor.role, role);
+  }
+
+  // Activate user and increment token version
+  await prisma.user.update({
+    where: { id: targetUser.id },
+    data: {
+      status: "ACTIVE",
+      approvedById: actor.id,
+      tokenVersion: { increment: 1 },
+    },
+  });
+
+  // If role change requested, replace userRoles
+  if (role) {
+    const roleRecord = await prisma.rbacRole.findUnique({ where: { code: role } });
+    if (!roleRecord) {
+      const error = new Error("Role not found");
+      Object.assign(error, { status: 404 });
+      throw error;
     }
 
-    assertCanManageRole(actor.role, targetUser.role);
+    await prisma.userRole.deleteMany({ where: { userId: targetUser.id } });
+    await prisma.userRole.create({ data: { userId: targetUser.id, roleId: roleRecord.id } });
+  }
 
-    if (targetUser.status === "ACTIVE") {
-        const error = new Error("User is already active");
-        Object.assign(error, { status: 409 });
-        throw error;
-    }
-
-    if (targetUser.status === "SUSPENDED") {
-        const error = new Error("Suspended users cannot be approved directly");
-        Object.assign(error, { status: 409 });
-        throw error;
-    }
-
-    return await prisma.user.update({
-        where: {
-            id: targetUser.id,
-        },
-        data: {
-            status: "ACTIVE",
-            tokenVersion: {
-                increment: 1,
-            },
-        },
-        select: safeUserSelect,
-    });
+  return prisma.user.findUnique({
+    where: { id: targetUser.id },
+    select: {
+      ...safeUserSelect,
+      approvedBy: { select: { id: true, name: true } },
+    },
+  });
 };

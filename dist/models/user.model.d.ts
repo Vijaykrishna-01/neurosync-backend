@@ -3,8 +3,8 @@ export declare const roleSchema: z.ZodEnum<{
     SUPERADMIN: "SUPERADMIN";
     ADMIN: "ADMIN";
     TEACHER: "TEACHER";
-    STUDENT: "STUDENT";
     REVIEWER: "REVIEWER";
+    STUDENT: "STUDENT";
 }>;
 export declare const statusSchema: z.ZodEnum<{
     PENDING: "PENDING";
@@ -19,8 +19,8 @@ export declare const createUserSchema: z.ZodObject<{
         SUPERADMIN: "SUPERADMIN";
         ADMIN: "ADMIN";
         TEACHER: "TEACHER";
-        STUDENT: "STUDENT";
         REVIEWER: "REVIEWER";
+        STUDENT: "STUDENT";
     }>>;
 }, z.core.$strip>;
 export declare const updateUserSchema: z.ZodObject<{
@@ -31,8 +31,8 @@ export declare const updateUserSchema: z.ZodObject<{
         SUPERADMIN: "SUPERADMIN";
         ADMIN: "ADMIN";
         TEACHER: "TEACHER";
-        STUDENT: "STUDENT";
         REVIEWER: "REVIEWER";
+        STUDENT: "STUDENT";
     }>>>;
     status: z.ZodOptional<z.ZodEnum<{
         PENDING: "PENDING";
