@@ -39,7 +39,6 @@ export const login = async (req, res, next) => {
             success: true,
             accessToken: result.accessToken,
             user: result.user,
-            menu,
         });
     }
     catch (err) {

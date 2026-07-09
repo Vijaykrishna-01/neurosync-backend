@@ -10,7 +10,6 @@ import type {
   MenuTreeNode,
 } from "../models/menu.model.js";
 
-
 // ─── Helpers ─────────────────────────────────────────────────
 
 /**
@@ -65,8 +64,10 @@ export class MenuService {
   // ── Admin: CRUD ────────────────────────────────────────────
 
   async createMenu(data: CreateMenuInput) {
+    const { roleMenuPermissions, ...menuData } = data;
+
     // Validate parent exists if provided
-    if (data.parentId) {
+    if (menuData.parentId) {
       const parent = await prisma.menu.findUnique({
         where: { id: data.parentId },
       });
@@ -80,24 +81,40 @@ export class MenuService {
       }
     }
 
-    const existing = await prisma.menu.findUnique({ where: { slug: data.slug } });
-    if (existing) throw new AppError("A menu with this slug already exists", 409);
+    const existing = await prisma.menu.findUnique({
+      where: { slug: menuData.slug },
+    });
+    if (existing)
+      throw new AppError("A menu with this slug already exists", 409);
 
-    return prisma.menu.create({ data: data as any });
+    const createdMenu = await prisma.menu.create({ data: menuData as any });
+    await this.syncRoleMenuPermissions(
+      createdMenu.id,
+      roleMenuPermissions?.map((item) => item.roleId) ?? [],
+    );
+
+    return prisma.menu.findUnique({
+      where: { id: createdMenu.id },
+      include: { roleMenuPermissions: { select: { roleId: true } } },
+    });
   }
 
   async updateMenu(id: number, data: UpdateMenuInput) {
+    const { roleMenuPermissions, ...menuData } = data;
     await this.findMenuOrThrow(id);
 
-    if (data.slug) {
+    if (menuData.slug) {
       const conflict = await prisma.menu.findFirst({
-        where: { slug: data.slug, NOT: { id } },
+        where: { slug: menuData.slug, NOT: { id } },
       });
-      if (conflict) throw new AppError("A menu with this slug already exists", 409);
+      if (conflict)
+        throw new AppError("A menu with this slug already exists", 409);
     }
 
     if (data.parentId) {
-      const parent = await prisma.menu.findUnique({ where: { id: data.parentId } });
+      const parent = await prisma.menu.findUnique({
+        where: { id: data.parentId },
+      });
       if (!parent) throw new AppError("Parent menu not found", 404);
       if (parent.parentId !== null) {
         throw new AppError(
@@ -105,10 +122,26 @@ export class MenuService {
           400,
         );
       }
-      if (data.parentId === id) throw new AppError("A menu cannot be its own parent", 400);
+      if (menuData.parentId === id)
+        throw new AppError("A menu cannot be its own parent", 400);
     }
 
-    return prisma.menu.update({ where: { id }, data: data as any });
+    const updatedMenu = await prisma.menu.update({
+      where: { id },
+      data: menuData as any,
+    });
+
+    if (roleMenuPermissions !== undefined) {
+      await this.syncRoleMenuPermissions(
+        updatedMenu.id,
+        roleMenuPermissions.map((item) => item.roleId),
+      );
+    }
+
+    return prisma.menu.findUnique({
+      where: { id: updatedMenu.id },
+      include: { roleMenuPermissions: { select: { roleId: true } } },
+    });
   }
 
   async deleteMenu(id: number) {
@@ -130,7 +163,7 @@ export class MenuService {
     return prisma.menu.findMany({
       orderBy: [{ parentId: "asc" }, { sortOrder: "asc" }],
       include: {
-        roleMenus: { select: { roleId: true } },
+        roleMenuPermissions: { select: { roleId: true } },
       },
     });
   }
@@ -162,8 +195,8 @@ export class MenuService {
 
     // Replace all assignments for this role (full replace strategy)
     await prisma.$transaction([
-      prisma.roleMenu.deleteMany({ where: { roleId } }),
-      prisma.roleMenu.createMany({
+      prisma.roleMenuPermission.deleteMany({ where: { roleId } }),
+      prisma.roleMenuPermission.createMany({
         data: data.menuIds.map((menuId) => ({ roleId, menuId })),
         skipDuplicates: true,
       }),
@@ -176,7 +209,7 @@ export class MenuService {
     const role = await prisma.rbacRole.findUnique({ where: { id: roleId } });
     if (!role) throw new AppError("Role not found", 404);
 
-    await prisma.roleMenu.createMany({
+    await prisma.roleMenuPermission.createMany({
       data: menuIds.map((menuId) => ({ roleId, menuId })),
       skipDuplicates: true,
     });
@@ -185,13 +218,13 @@ export class MenuService {
   }
 
   async removeMenusFromRole(roleId: number, menuIds: number[]) {
-    await prisma.roleMenu.deleteMany({
+    await prisma.roleMenuPermission.deleteMany({
       where: { roleId, menuId: { in: menuIds } },
     });
   }
 
   async getMenusForRole(roleId: number): Promise<MenuTreeNode[]> {
-    const roleMenus = await prisma.roleMenu.findMany({
+    const roleMenus = await prisma.roleMenuPermission.findMany({
       where: { roleId },
       include: { menu: true },
     });
@@ -200,30 +233,15 @@ export class MenuService {
       .map((rm) => rm.menu)
       .filter((m) => m.isActive);
 
-    // Also include parent menus even if not directly assigned
-    // so the tree is coherent (children need their parents)
-    const parentIds = [
-      ...new Set(
-        assignedMenus
-          .filter((m) => m.parentId !== null)
-          .map((m) => m.parentId as number),
-      ),
-    ];
+    const allMenus = await prisma.menu.findMany({
+      where: { isActive: true },
+      orderBy: [{ parentId: "asc" }, { sortOrder: "asc" }],
+    });
 
-    const parents: Menu[] =
-      parentIds.length > 0
-        ? await prisma.menu.findMany({
-            where: { id: { in: parentIds }, isActive: true },
-          })
-        : [];
+    const allowedMenuIds = new Set<number>(assignedMenus.map((menu) => menu.id));
+    const resolvedMenus = this.resolveMenuSelection(allMenus, allowedMenuIds);
 
-    // Merge, deduplicate by id
-    const allMenus: Menu[] = [
-      ...assignedMenus,
-      ...parents.filter((p) => !assignedMenus.find((m) => m.id === p.id)),
-    ];
-
-    return buildTree(allMenus);
+    return buildTree(resolvedMenus);
   }
 
   // ── For authenticated user ─────────────────────────────────
@@ -233,6 +251,7 @@ export class MenuService {
    * If a user has multiple roles, menus are union-merged.
    */
   async getMenusForUser(userId: number): Promise<MenuTreeNode[]> {
+    // 1. Get user roles
     const user = await prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -240,7 +259,7 @@ export class MenuService {
           include: {
             role: {
               include: {
-                roleMenus: {
+                roleMenuPermissions: {
                   include: { menu: true },
                 },
               },
@@ -252,38 +271,115 @@ export class MenuService {
 
     if (!user) throw new AppError("User not found", 404);
 
-    // Collect all menus across all roles (union), deduplicate by id
-    const menuMap = new Map<number, Menu>();
-    for (const userRole of user.userRoles) {
-      for (const rm of userRole.role.roleMenus) {
-        if (rm.menu.isActive && !menuMap.has(rm.menu.id)) {
-          menuMap.set(rm.menu.id, rm.menu);
+    // 2. Collect allowed menu IDs from all roles
+    const allowedMenuIds = new Set<number>();
+
+    for (const ur of user.userRoles) {
+      for (const rm of ur.role.roleMenuPermissions) {
+        if (rm.menu.isActive) {
+          allowedMenuIds.add(rm.menu.id);
         }
       }
     }
 
-    const flatMenus = [...menuMap.values()];
+    if (allowedMenuIds.size === 0) return [];
 
-    // Fetch any missing parent menus for coherent tree
-    const parentIds = [
-      ...new Set(
-        flatMenus
-          .filter((m) => m.parentId !== null && !menuMap.has(m.parentId as number))
-          .map((m) => m.parentId as number),
-      ),
-    ];
+    // 3. Load FULL menu table (important fix)
+    const allMenus = await prisma.menu.findMany({
+      where: { isActive: true },
+      orderBy: [{ parentId: "asc" }, { sortOrder: "asc" }],
+    });
 
-    if (parentIds.length > 0) {
-      const parents: Menu[] = await prisma.menu.findMany({
-        where: { id: { in: parentIds }, isActive: true },
+    const resolvedMenus = this.resolveMenuSelection(allMenus, allowedMenuIds);
+
+    // 4. Build tree from complete resolved set
+    return buildTree(resolvedMenus);
+  }
+  // ── Private ────────────────────────────────────────────────
+
+  private async syncRoleMenuPermissions(menuId: number, roleIds: number[]) {
+    const normalizedRoleIds = [...new Set(roleIds.filter((id) => Number.isInteger(id) && id > 0))];
+
+    if (normalizedRoleIds.length > 0) {
+      const roles = await prisma.rbacRole.findMany({
+        where: { id: { in: normalizedRoleIds } },
+        select: { id: true },
       });
-      parents.forEach((p) => !menuMap.has(p.id) && menuMap.set(p.id, p));
+      const foundRoleIds = new Set(roles.map((role) => role.id));
+      const missingRoleIds = normalizedRoleIds.filter((id) => !foundRoleIds.has(id));
+
+      if (missingRoleIds.length > 0) {
+        throw new AppError("One or more role IDs are invalid", 400);
+      }
     }
 
-    return buildTree([...menuMap.values()]);
+    const currentAssignments = await prisma.roleMenuPermission.findMany({
+      where: { menuId },
+      select: { roleId: true },
+    });
+    const currentRoleIds = new Set(currentAssignments.map((item) => item.roleId));
+    const targetRoleIds = new Set(normalizedRoleIds);
+
+    const toRemove = [...currentRoleIds].filter((roleId) => !targetRoleIds.has(roleId));
+    const toAdd = normalizedRoleIds.filter((roleId) => !currentRoleIds.has(roleId));
+
+    if (toRemove.length > 0) {
+      await prisma.roleMenuPermission.deleteMany({
+        where: { menuId, roleId: { in: toRemove } },
+      });
+    }
+
+    if (toAdd.length > 0) {
+      await prisma.roleMenuPermission.createMany({
+        data: toAdd.map((roleId) => ({ menuId, roleId })),
+      });
+    }
   }
 
-  // ── Private ────────────────────────────────────────────────
+  private resolveMenuSelection(allMenus: Menu[], allowedMenuIds: Set<number>): Menu[] {
+    const selectedIds = new Set<number>();
+    const parentMap = new Map<number, number | null>();
+    const childrenByParent = new Map<number, Menu[]>();
+
+    for (const menu of allMenus) {
+      parentMap.set(menu.id, menu.parentId);
+
+      const parentKey = menu.parentId ?? -1;
+      if (!childrenByParent.has(parentKey)) {
+        childrenByParent.set(parentKey, []);
+      }
+      childrenByParent.get(parentKey)!.push(menu);
+    }
+
+    const visitAncestors = (menuId: number) => {
+      if (selectedIds.has(menuId)) return;
+
+      selectedIds.add(menuId);
+      const parentId = parentMap.get(menuId);
+      if (parentId !== null && parentId !== undefined) {
+        visitAncestors(parentId);
+      }
+    };
+
+    for (const menuId of allowedMenuIds) {
+      visitAncestors(menuId);
+    }
+
+    const stack = [...allowedMenuIds];
+    while (stack.length > 0) {
+      const menuId = stack.pop()!;
+      const children = childrenByParent.get(menuId) ?? [];
+
+      for (const child of children) {
+        if (!selectedIds.has(child.id)) {
+          selectedIds.add(child.id);
+          stack.push(child.id);
+        }
+      }
+    }
+
+    return allMenus.filter((menu) => selectedIds.has(menu.id));
+  }
 
   private async findMenuOrThrow(id: number) {
     const menu = await prisma.menu.findUnique({ where: { id } });

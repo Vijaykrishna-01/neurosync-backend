@@ -1,10 +1,10 @@
 import { z } from "zod";
 export declare const roleSchema: z.ZodEnum<{
-    SUPERADMIN: "SUPERADMIN";
     ADMIN: "ADMIN";
     TEACHER: "TEACHER";
-    REVIEWER: "REVIEWER";
     STUDENT: "STUDENT";
+    SUPERADMIN: "SUPERADMIN";
+    REVIEWER: "REVIEWER";
 }>;
 export declare const statusSchema: z.ZodEnum<{
     PENDING: "PENDING";
@@ -16,11 +16,11 @@ export declare const createUserSchema: z.ZodObject<{
     email: z.ZodEmail;
     password: z.ZodString;
     role: z.ZodOptional<z.ZodEnum<{
-        SUPERADMIN: "SUPERADMIN";
         ADMIN: "ADMIN";
         TEACHER: "TEACHER";
-        REVIEWER: "REVIEWER";
         STUDENT: "STUDENT";
+        SUPERADMIN: "SUPERADMIN";
+        REVIEWER: "REVIEWER";
     }>>;
 }, z.core.$strip>;
 export declare const updateUserSchema: z.ZodObject<{
@@ -28,11 +28,11 @@ export declare const updateUserSchema: z.ZodObject<{
     email: z.ZodOptional<z.ZodEmail>;
     password: z.ZodOptional<z.ZodString>;
     role: z.ZodOptional<z.ZodOptional<z.ZodEnum<{
-        SUPERADMIN: "SUPERADMIN";
         ADMIN: "ADMIN";
         TEACHER: "TEACHER";
-        REVIEWER: "REVIEWER";
         STUDENT: "STUDENT";
+        SUPERADMIN: "SUPERADMIN";
+        REVIEWER: "REVIEWER";
     }>>>;
     status: z.ZodOptional<z.ZodEnum<{
         PENDING: "PENDING";

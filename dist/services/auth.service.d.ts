@@ -2,17 +2,17 @@ import type { LoginInput, RegisterInput } from "../models/auth.model.js";
 import type { RoleName } from "../utils/rbac.js";
 export declare const registerUser: (data: RegisterInput) => Promise<{
     role: RoleName;
-    name: string;
     id: number;
-    email: string;
-    status: import("@prisma/client").$Enums.UserStatus;
-    tokenVersion: number;
-    createdById: number | null;
+    name: string;
     userRoles: {
         role: {
             name: string;
         };
     }[];
+    email: string;
+    status: import("@prisma/client").$Enums.UserStatus;
+    tokenVersion: number;
+    createdById: number | null;
 }>;
 export declare const loginUser: (email: LoginInput["email"], password: LoginInput["password"]) => Promise<{
     user: {

@@ -86,11 +86,14 @@ model Collaboration {
   @@unique([documentId, userId])
 }
 
+// ---------------------------------------------------------------------------
+// RBAC
+// ---------------------------------------------------------------------------
+
 model RbacRole {
   id          Int     @id @default(autoincrement())
   name        String  @unique
   code        String  @unique
-  label       String
   description String?
   isActive    Boolean @default(true)
   isSystem    Boolean @default(false)
@@ -98,9 +101,8 @@ model RbacRole {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  userRoles       UserRole[]
-  rolePermissions RolePermission[]
-  roleMenus       RoleMenu[]
+  userRoles           UserRole[]
+  roleMenuPermissions RoleMenuPermission[]
 }
 
 model UserRole {
@@ -115,46 +117,22 @@ model UserRole {
   @@index([roleId])
 }
 
-model Permission {
-  id          Int      @id @default(autoincrement())
-  name        String
-  code        String   @unique
-  module      String
-  description String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  rolePermissions RolePermission[]
-}
-
-model RolePermission {
-  roleId       Int
-  permissionId Int
-
-  role       RbacRole   @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-
-  @@id([roleId, permissionId])
-}
-
 model Menu {
-  id             Int        @id @default(autoincrement())
-  name           String
-  slug           String     @unique
-  path           String?
-  icon           String?
-  menuType       MenuType   @default(LINK)
-  target         MenuTarget @default(SELF)
-  sortOrder      Int        @default(0)
-  isActive       Boolean    @default(true)
-  isVisible      Boolean    @default(true)
-  permissionCode String?
+  id        Int        @id @default(autoincrement())
+  name      String
+  slug      String     @unique
+  path      String?
+  icon      String?
+  menuType  MenuType   @default(LINK)
+  target    MenuTarget @default(SELF)
+  sortOrder Int        @default(0)
+  isActive  Boolean    @default(true)
 
   parentId Int?
   parent   Menu?  @relation("MenuHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
   children Menu[] @relation("MenuHierarchy")
 
-  roleMenus RoleMenu[]
+  roleMenuPermissions RoleMenuPermission[]
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -164,14 +142,23 @@ model Menu {
   @@index([sortOrder])
 }
 
-model RoleMenu {
+model RoleMenuPermission {
   roleId Int
   menuId Int
+
+  canView   Boolean @default(false)
+  canCreate Boolean @default(false)
+  canUpdate Boolean @default(false)
+  canDelete Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   role RbacRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
   menu Menu     @relation(fields: [menuId], references: [id], onDelete: Cascade)
 
   @@id([roleId, menuId])
+  @@index([menuId])
 }
 
 model AuditLog {

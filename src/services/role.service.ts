@@ -20,7 +20,6 @@ export class RoleService {
 
     const createData: Prisma.RbacRoleCreateInput = {
       name: data.name,
-      label: data.label,
       code: data.name,
       description: data.description ?? null,
       isActive: data.isActive ?? true,
@@ -39,7 +38,6 @@ export class RoleService {
     }
 
     const updateData: Prisma.RbacRoleUpdateInput = {};
-    if (data.label !== undefined) updateData.label = data.label;
     if (data.description !== undefined) updateData.description = data.description;
     if (data.isActive !== undefined) updateData.isActive = data.isActive;
 
@@ -70,7 +68,7 @@ export class RoleService {
       orderBy: { name: "asc" },
       include: {
         _count: {
-          select: { userRoles: true, roleMenus: true },
+          select: { userRoles: true, roleMenuPermissions: true },
         },
       },
     });
@@ -80,7 +78,7 @@ export class RoleService {
     const role = await prisma.rbacRole.findUnique({
       where: { id },
       include: {
-        roleMenus: {
+        roleMenuPermissions: {
           include: {
             menu: {
               select: { id: true, name: true, slug: true, parentId: true },
@@ -184,7 +182,6 @@ export class RoleService {
           select: {
             id: true,
             name: true,
-            label: true,
             description: true,
             isActive: true,
           },

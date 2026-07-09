@@ -3,7 +3,7 @@ export const refreshCookieName = "neurosync_refresh_token";
 export const getRefreshCookieOptions = () => ({
     httpOnly: true,
     secure: isProduction,
-    sameSite: "strict",
+    sameSite: "none",
     path: "/",
     maxAge: 7 * 24 * 60 * 60 * 1000,
 });

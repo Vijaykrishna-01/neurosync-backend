@@ -14,6 +14,18 @@ export const managerRoles: RoleName[] = ["SUPERADMIN", "ADMIN", "TEACHER"];
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
+const normalizeRoleCode = (value: string): RoleName => {
+  const normalized = value.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+
+  if (normalized.includes("SUPER")) return "SUPERADMIN";
+  if (normalized.includes("ADMIN")) return "ADMIN";
+  if (normalized.includes("TEACHER")) return "TEACHER";
+  if (normalized.includes("REVIEWER")) return "REVIEWER";
+  if (normalized.includes("STUDENT")) return "STUDENT";
+
+  return "STUDENT";
+};
+
 export const isHigherRole = (actorRole: RoleName, targetRole: RoleName) =>
   (roleHierarchy[actorRole] ?? 0) > (roleHierarchy[targetRole] ?? 0);
 
@@ -56,11 +68,11 @@ export const getPrimaryRole = (userRoles?: { role: { name: string } }[]) => {
     return "STUDENT" as RoleName;
   }
 
-  const sorted = userRoles
-    .map((ur) => ur.role.name as RoleName)
+  const ranked = userRoles
+    .map((ur) => normalizeRoleCode(ur.role.name))
     .sort((a, b) => roleHierarchy[b] - roleHierarchy[a]);
 
-  return sorted[0] ?? ("STUDENT" as RoleName);
+  return ranked[0] ?? ("STUDENT" as RoleName);
 };
 
 export type SafeUser = {

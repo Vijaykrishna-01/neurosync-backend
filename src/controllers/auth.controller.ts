@@ -111,6 +111,7 @@ export const refresh = async (
     const menu = await menuService.getMenusForUser(result.user.id);
 
     res.json({
+      success: true,
       accessToken: result.accessToken,
       user: result.user,
       menu,

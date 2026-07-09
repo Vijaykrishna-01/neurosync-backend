@@ -11,6 +11,9 @@
     "db:push:local": "dotenv -e .env.local -- npx prisma db push",
     "db:push:neon": "dotenv -e .env.production -- npx prisma db push"
   },
+  "prisma": {
+    "seed": "ts-node seed.ts"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",
