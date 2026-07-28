@@ -238,7 +238,9 @@ export class MenuService {
       orderBy: [{ parentId: "asc" }, { sortOrder: "asc" }],
     });
 
-    const allowedMenuIds = new Set<number>(assignedMenus.map((menu) => menu.id));
+    const allowedMenuIds = new Set<number>(
+      assignedMenus.map((menu) => menu.id),
+    );
     const resolvedMenus = this.resolveMenuSelection(allMenus, allowedMenuIds);
 
     return buildTree(resolvedMenus);
@@ -251,7 +253,6 @@ export class MenuService {
    * If a user has multiple roles, menus are union-merged.
    */
   async getMenusForUser(userId: number): Promise<MenuTreeNode[]> {
-    // 1. Get user roles
     const user = await prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -271,9 +272,9 @@ export class MenuService {
 
     if (!user) throw new AppError("User not found", 404);
 
-    // 2. Collect allowed menu IDs from all roles
+    // Explicit permissions only — OR-merged across all of the user's roles.
+    // Do NOT infer child permissions from a permitted parent.
     const allowedMenuIds = new Set<number>();
-
     for (const ur of user.userRoles) {
       for (const rm of ur.role.roleMenuPermissions) {
         if (rm.menu.isActive) {
@@ -284,21 +285,35 @@ export class MenuService {
 
     if (allowedMenuIds.size === 0) return [];
 
-    // 3. Load FULL menu table (important fix)
     const allMenus = await prisma.menu.findMany({
       where: { isActive: true },
       orderBy: [{ parentId: "asc" }, { sortOrder: "asc" }],
     });
 
-    const resolvedMenus = this.resolveMenuSelection(allMenus, allowedMenuIds);
+    const menuById = new Map(allMenus.map((m) => [m.id, m]));
 
-    // 4. Build tree from complete resolved set
+    // For each explicitly permitted menu, pull in its ancestor chain only
+    // (so GROUP/HEADER containers render), never its descendants.
+    const visibleMenuIds = new Set<number>();
+    for (const id of allowedMenuIds) {
+      let current = menuById.get(id);
+      while (current) {
+        visibleMenuIds.add(current.id);
+        if (current.parentId == null) break;
+        current = menuById.get(current.parentId);
+      }
+    }
+
+    const resolvedMenus = allMenus.filter((m) => visibleMenuIds.has(m.id));
+
     return buildTree(resolvedMenus);
   }
   // ── Private ────────────────────────────────────────────────
 
   private async syncRoleMenuPermissions(menuId: number, roleIds: number[]) {
-    const normalizedRoleIds = [...new Set(roleIds.filter((id) => Number.isInteger(id) && id > 0))];
+    const normalizedRoleIds = [
+      ...new Set(roleIds.filter((id) => Number.isInteger(id) && id > 0)),
+    ];
 
     if (normalizedRoleIds.length > 0) {
       const roles = await prisma.rbacRole.findMany({
@@ -306,7 +321,9 @@ export class MenuService {
         select: { id: true },
       });
       const foundRoleIds = new Set(roles.map((role) => role.id));
-      const missingRoleIds = normalizedRoleIds.filter((id) => !foundRoleIds.has(id));
+      const missingRoleIds = normalizedRoleIds.filter(
+        (id) => !foundRoleIds.has(id),
+      );
 
       if (missingRoleIds.length > 0) {
         throw new AppError("One or more role IDs are invalid", 400);
@@ -317,11 +334,17 @@ export class MenuService {
       where: { menuId },
       select: { roleId: true },
     });
-    const currentRoleIds = new Set(currentAssignments.map((item) => item.roleId));
+    const currentRoleIds = new Set(
+      currentAssignments.map((item) => item.roleId),
+    );
     const targetRoleIds = new Set(normalizedRoleIds);
 
-    const toRemove = [...currentRoleIds].filter((roleId) => !targetRoleIds.has(roleId));
-    const toAdd = normalizedRoleIds.filter((roleId) => !currentRoleIds.has(roleId));
+    const toRemove = [...currentRoleIds].filter(
+      (roleId) => !targetRoleIds.has(roleId),
+    );
+    const toAdd = normalizedRoleIds.filter(
+      (roleId) => !currentRoleIds.has(roleId),
+    );
 
     if (toRemove.length > 0) {
       await prisma.roleMenuPermission.deleteMany({
@@ -336,7 +359,10 @@ export class MenuService {
     }
   }
 
-  private resolveMenuSelection(allMenus: Menu[], allowedMenuIds: Set<number>): Menu[] {
+  private resolveMenuSelection(
+    allMenus: Menu[],
+    allowedMenuIds: Set<number>,
+  ): Menu[] {
     const selectedIds = new Set<number>();
     const parentMap = new Map<number, number | null>();
     const childrenByParent = new Map<number, Menu[]>();
